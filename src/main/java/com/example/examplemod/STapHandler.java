@@ -38,6 +38,17 @@ public class STapHandler {
     private static final boolean PARTICLES = true;
     private static final boolean SOUND = true;
 
+    // Количество частиц взрыва (0 = ничего не спавнить)
+    private static final int EXPLOSION_PARTICLES = 2;
+    // Размер каждой вспышки (1.0 = стандартный, 0.5 = вдвое меньше)
+    private static final double EXPLOSION_SIZE = 0.22;
+    // Разброс частиц вокруг цели (множитель от размеров хитбокса)
+    private static final double EXPLOSION_SPREAD = 1.2;
+
+    // Громкость и высота звука взрыва
+    private static final float SOUND_VOLUME = 4.0f;
+    private static final float SOUND_PITCH_MULTIPLIER = 0.7f;
+
     // ---------- наведение камеры ----------
     private static final boolean AIM = true;
     private static final boolean AIM_WHEN_LOCKED = true;
@@ -94,27 +105,23 @@ public class STapHandler {
         RandomSource rnd = mc.level.getRandom();
 
         // Эффект взрыва TNT
-        if (PARTICLES) {
+        if (PARTICLES && EXPLOSION_PARTICLES > 0) {
             double cx = target.getX();
             double cy = target.getY() + target.getBbHeight() * 0.5;
             double cz = target.getZ();
 
-            // Большое облако взрыва, как у TNT
-            mc.level.addParticle(ParticleTypes.EXPLOSION_EMITTER, cx, cy, cz, 0.0, 0.0, 0.0);
+            for (int i = 0; i < EXPLOSION_PARTICLES; i++) {
+                double x = cx + (rnd.nextDouble() - 0.5) * target.getBbWidth() * EXPLOSION_SPREAD;
+                double y = cy + (rnd.nextDouble() - 0.5) * target.getBbHeight() * 0.5 * EXPLOSION_SPREAD;
+                double z = cz + (rnd.nextDouble() - 0.5) * target.getBbWidth() * EXPLOSION_SPREAD;
 
-            // Дополнительные маленькие вспышки вокруг цели
-            for (int i = 0; i < 6; i++) {
-                double x = cx + (rnd.nextDouble() - 0.5) * target.getBbWidth() * 2.0;
-                double y = cy + (rnd.nextDouble() - 0.5) * target.getBbHeight();
-                double z = cz + (rnd.nextDouble() - 0.5) * target.getBbWidth() * 2.0;
-
-                mc.level.addParticle(ParticleTypes.EXPLOSION, x, y, z, 1.0, 0.0, 0.0);
+                mc.level.addParticle(ParticleTypes.EXPLOSION, x, y, z, EXPLOSION_SIZE, 0.0, 0.0);
             }
         }
 
         // Звук взрыва TNT
         if (SOUND) {
-            float pitch = (1.0f + (rnd.nextFloat() - rnd.nextFloat()) * 0.2f) * 0.7f;
+            float pitch = (1.0f + (rnd.nextFloat() - rnd.nextFloat()) * 0.2f) * SOUND_PITCH_MULTIPLIER;
 
             mc.level.playLocalSound(
                     target.getX(),
@@ -122,7 +129,7 @@ public class STapHandler {
                     target.getZ(),
                     SoundEvents.GENERIC_EXPLODE.value(), // если у вас SoundEvent, а не Holder — уберите .value()
                     SoundSource.BLOCKS,
-                    4.0f,
+                    SOUND_VOLUME,
                     pitch,
                     false
             );
