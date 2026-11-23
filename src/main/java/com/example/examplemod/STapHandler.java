@@ -5,11 +5,10 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.particles.DustParticleOptions;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
@@ -17,8 +16,6 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.inventory.ClickType;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
@@ -52,25 +49,6 @@ public class STapHandler {
     private static final double PEARL_OFFSET = 1.5;
     private static final double PEARL_MAX_ERROR = 3.0;
     private static final boolean RESTORE_ROTATION = true;
-
-    // ---------- автоматическая еда ----------
-    private static final float FOOD_HEALTH_LIMIT = 12.0f;
-    private static final double FOOD_TIMEOUT_SECONDS = 0.4;
-    private static final int FOOD_TIMEOUT = (int) Math.round(FOOD_TIMEOUT_SECONDS * 20); // 18
-
-    private static boolean usingFood = false;
-    private static boolean foodUseStarted = false;
-
-    private static int foodUseTicks = 0;
-    private static int previousFoodSlot = -1;
-    private static int foodInventorySlot = -1;
-    private static int foodHotbarSlot = -1;
-
-    private static final SoundEvent HIT_SOUND = SoundEvent.createVariableRangeEvent(
-            Identifier.fromNamespaceAndPath(STapMod.MODID, "hit"));
-
-    private static final DustParticleOptions RED =
-            new DustParticleOptions(0xFF0000, 1.0f);
 
     private static final KeyMapping.Category CATEGORY =
             KeyMapping.Category.register(
@@ -113,28 +91,39 @@ public class STapHandler {
         }
 
         Entity target = event.getTarget();
+        RandomSource rnd = mc.level.getRandom();
 
+        // Эффект взрыва TNT
         if (PARTICLES) {
-            RandomSource rnd = mc.level.getRandom();
+            double cx = target.getX();
+            double cy = target.getY() + target.getBbHeight() * 0.5;
+            double cz = target.getZ();
 
-            for (int i = 0; i < 12; i++) {
-                double x = target.getX() + (rnd.nextDouble() - 0.5) * target.getBbWidth();
-                double y = target.getY() + rnd.nextDouble() * target.getBbHeight();
-                double z = target.getZ() + (rnd.nextDouble() - 0.5) * target.getBbWidth();
+            // Большое облако взрыва, как у TNT
+            mc.level.addParticle(ParticleTypes.EXPLOSION_EMITTER, cx, cy, cz, 0.0, 0.0, 0.0);
 
-                mc.level.addParticle(RED, x, y, z, 0.0, 0.05, 0.0);
+            // Дополнительные маленькие вспышки вокруг цели
+            for (int i = 0; i < 6; i++) {
+                double x = cx + (rnd.nextDouble() - 0.5) * target.getBbWidth() * 2.0;
+                double y = cy + (rnd.nextDouble() - 0.5) * target.getBbHeight();
+                double z = cz + (rnd.nextDouble() - 0.5) * target.getBbWidth() * 2.0;
+
+                mc.level.addParticle(ParticleTypes.EXPLOSION, x, y, z, 1.0, 0.0, 0.0);
             }
         }
 
+        // Звук взрыва TNT
         if (SOUND) {
+            float pitch = (1.0f + (rnd.nextFloat() - rnd.nextFloat()) * 0.2f) * 0.7f;
+
             mc.level.playLocalSound(
                     target.getX(),
                     target.getY(),
                     target.getZ(),
-                    HIT_SOUND,
-                    SoundSource.PLAYERS,
-                    1.0f,
-                    1.0f,
+                    SoundEvents.GENERIC_EXPLODE.value(), // если у вас SoundEvent, а не Holder — уберите .value()
+                    SoundSource.BLOCKS,
+                    4.0f,
+                    pitch,
                     false
             );
         }
@@ -170,140 +159,6 @@ public class STapHandler {
         return living.isAlive() && living.hurtTime == 0;
     }
 
-    // ================= автоматическая еда =================
-
-    private static void handleAutoFood(Minecraft mc) {
-        LocalPlayer player = mc.player;
-
-        if (player == null || mc.gameMode == null) {
-            return;
-        }
-
-        if (usingFood) {
-            foodUseTicks++;
-
-            if (player.isUsingItem()) {
-                foodUseStarted = true;
-            }
-
-            if ((foodUseStarted && !player.isUsingItem())
-                    || foodUseTicks >= FOOD_TIMEOUT) {
-                stopAutoFood(mc);
-            }
-
-            return;
-        }
-
-        if (player.getHealth() >= FOOD_HEALTH_LIMIT || player.isUsingItem()) {
-            return;
-        }
-
-        Inventory inv = player.getInventory();
-        int foundSlot = -1;
-
-        // Первый слот хотбара не используем.
-        for (int i = 1; i < 36; i++) {
-            ItemStack stack = inv.getItem(i);
-
-            if (!stack.isEmpty() && stack.get(DataComponents.FOOD) != null) {
-                foundSlot = i;
-                break;
-            }
-        }
-
-        if (foundSlot == -1) {
-            return;
-        }
-
-        previousFoodSlot = inv.getSelectedSlot();
-        foodInventorySlot = foundSlot;
-        foodHotbarSlot = foundSlot;
-
-        if (foundSlot >= 9) {
-            // Сначала ищем свободный слот хотбара, не используя первый слот.
-            int targetSlot = -1;
-
-            for (int i = 1; i < 9; i++) {
-                if (inv.getItem(i).isEmpty()) {
-                    targetSlot = i;
-                    break;
-                }
-            }
-
-            // Если свободных слотов нет, временно занимаем слот со 2-го по 9-й.
-            if (targetSlot == -1) {
-                targetSlot = previousFoodSlot >= 1 && previousFoodSlot <= 8
-                        ? previousFoodSlot : 1;
-            }
-
-            foodHotbarSlot = targetSlot;
-
-            // SWAP синхронизирует перестановку с сервером.
-            mc.gameMode.handleInventoryMouseClick(
-                    player.containerMenu.containerId,
-                    foundSlot,
-                    targetSlot,
-                    ClickType.SWAP,
-                    player
-            );
-        }
-
-        inv.setSelectedSlot(foodHotbarSlot);
-
-        usingFood = true;
-        foodUseStarted = false;
-        foodUseTicks = 0;
-
-        mc.options.keyUse.setDown(true);
-    }
-
-    private static void stopAutoFood(Minecraft mc) {
-        mc.options.keyUse.setDown(false);
-
-        if (mc.player != null && mc.gameMode != null) {
-            LocalPlayer player = mc.player;
-            Inventory inv = player.getInventory();
-
-            // Выбрасываем только одну оставшуюся единицу еды, не всю стопку.
-            if (foodUseStarted && foodHotbarSlot >= 0 && foodHotbarSlot < 9) {
-                ItemStack foodStack = inv.getItem(foodHotbarSlot);
-
-                if (!foodStack.isEmpty() && foodStack.get(DataComponents.FOOD) != null) {
-                    mc.gameMode.handleInventoryMouseClick(
-                            player.containerMenu.containerId,
-                            36 + foodHotbarSlot,
-                            0,
-                            ClickType.THROW,
-                            player
-                    );
-                }
-            }
-
-            // Если еда была в основном инвентаре, возвращаем предметы на места.
-            if (foodInventorySlot >= 9 && foodHotbarSlot >= 1 && foodHotbarSlot <= 8) {
-                mc.gameMode.handleInventoryMouseClick(
-                        player.containerMenu.containerId,
-                        foodInventorySlot,
-                        foodHotbarSlot,
-                        ClickType.SWAP,
-                        player
-                );
-            }
-
-            if (previousFoodSlot >= 0 && previousFoodSlot < 9) {
-                inv.setSelectedSlot(previousFoodSlot);
-            }
-        }
-
-        usingFood = false;
-        foodUseStarted = false;
-        foodUseTicks = 0;
-
-        previousFoodSlot = -1;
-        foodInventorySlot = -1;
-        foodHotbarSlot = -1;
-    }
-
     // ================= тик (до) =================
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent.Pre event) {
@@ -316,16 +171,6 @@ public class STapHandler {
 
         // Нет игрока
         if (mc.player == null || (cameraLocked && mc.player != lockOwner)) {
-            if (usingFood) {
-                mc.options.keyUse.setDown(false);
-                usingFood = false;
-                foodUseStarted = false;
-                foodUseTicks = 0;
-                previousFoodSlot = -1;
-                foodInventorySlot = -1;
-                foodHotbarSlot = -1;
-            }
-
             cameraLocked = false;
             lockOwner = null;
         }
@@ -336,16 +181,9 @@ public class STapHandler {
         }
 
         if (mc.screen != null) {
-            if (usingFood) {
-                stopAutoFood(mc);
-            }
-
             ticksLeft = 0;
             return;
         }
-
-        // Автоматическое использование еды
-        handleAutoFood(mc);
 
         while (LOCK_KEY.consumeClick()) {
             cameraLocked = !cameraLocked;
