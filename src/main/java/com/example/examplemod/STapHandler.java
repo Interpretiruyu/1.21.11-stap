@@ -53,13 +53,6 @@ public class STapHandler {
     private static final float SOUND_VOLUME = 4.0f;
     private static final float SOUND_PITCH_MULTIPLIER = 0.7f;
 
-    // ---------- наведение камеры ----------
-    private static final boolean AIM = true;
-    private static final boolean AIM_WHEN_LOCKED = true;
-    private static final int AIM_TICKS = 20;
-    private static final float AIM_SMOOTH = 0.2f;
-    private static final double AIM_HEIGHT = 0.8;
-
     // ---------- перл ----------
     private static final double PEARL_OFFSET = 1.5;
     private static final double PEARL_MAX_ERROR = 3.0;
@@ -80,9 +73,6 @@ public class STapHandler {
     private static Entity comboTarget = null;
     private static int comboHits = 0;
     private static int comboTimer = 0;
-
-    private static Entity aimTarget = null;
-    private static int aimTicksLeft = 0;
 
     // ---------- блокировка камеры ----------
     private static boolean cameraLocked = false;
@@ -139,12 +129,6 @@ public class STapHandler {
             );
         }
 
-        // Наведение камеры
-        if (AIM) {
-            aimTarget = target;
-            aimTicksLeft = AIM_TICKS;
-        }
-
         // S-tap
         if (isHitSuccessful(target)) {
             if (target == comboTarget && comboTimer > 0) {
@@ -170,7 +154,7 @@ public class STapHandler {
         return living.isAlive() && living.hurtTime == 0;
     }
 
-    // ================= тик (до) =================
+    // ================= тик =================
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent.Pre event) {
         Minecraft mc = Minecraft.getInstance();
@@ -233,54 +217,6 @@ public class STapHandler {
             if (ticksLeft == 0) {
                 KeyMapping.setAll();
             }
-        }
-    }
-
-    // ================= тик (после): наведение камеры =================
-    @SubscribeEvent
-    public static void onClientTickPost(TickEvent.ClientTickEvent.Post event) {
-        if (aimTicksLeft <= 0) {
-            return;
-        }
-
-        Minecraft mc = Minecraft.getInstance();
-        LocalPlayer player = mc.player;
-
-        if (player == null || mc.screen != null || aimTarget == null
-                || !aimTarget.isAlive()
-                || (cameraLocked && !AIM_WHEN_LOCKED)) {
-
-            aimTicksLeft = 0;
-            aimTarget = null;
-            return;
-        }
-
-        aimTicksLeft--;
-
-        Vec3 eye = player.getEyePosition();
-
-        double dx = aimTarget.getX() - eye.x;
-        double dy = aimTarget.getY() + aimTarget.getBbHeight() * AIM_HEIGHT - eye.y;
-        double dz = aimTarget.getZ() - eye.z;
-
-        double horizontal = Math.sqrt(dx * dx + dz * dz);
-
-        float wantYaw = (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0f;
-        float wantPitch = (float) (-(Mth.atan2(dy, horizontal) * (180.0 / Math.PI)));
-
-        float yaw = player.getYRot();
-        float pitch = player.getXRot();
-
-        player.setYRot(yaw + Mth.wrapDegrees(wantYaw - yaw) * AIM_SMOOTH);
-
-        player.setXRot(
-                Mth.clamp(pitch + (wantPitch - pitch) * AIM_SMOOTH, -90.0f, 90.0f)
-        );
-
-        syncLock(player);
-
-        if (aimTicksLeft == 0) {
-            aimTarget = null;
         }
     }
 
