@@ -20,6 +20,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.minecraftforge.client.event.RenderBlockScreenEffectEvent;
 import net.minecraftforge.client.event.ViewportEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
@@ -37,6 +38,9 @@ public class STapHandler {
     // ---------- эффекты ----------
     private static final boolean PARTICLES = true;
     private static final boolean SOUND = true;
+
+    // Убирать огонь на экране, когда игрок горит
+    private static final boolean HIDE_FIRE_OVERLAY = true;
 
     // Количество частиц взрыва (0 = ничего не спавнить)
     private static final int EXPLOSION_PARTICLES = 2;
@@ -309,6 +313,15 @@ public class STapHandler {
             event.setYaw(lockYaw);
             event.setPitch(lockPitch);
         }
+    }
+
+    // ================= огонь на экране =================
+
+    // true = отменить отрисовку оверлея
+    @SubscribeEvent
+    public static boolean onScreenEffect(RenderBlockScreenEffectEvent event) {
+        return HIDE_FIRE_OVERLAY
+                && event.getOverlayType() == RenderBlockScreenEffectEvent.OverlayType.FIRE;
     }
 
     // ================= перл =================
