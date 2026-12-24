@@ -5,20 +5,50 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.StandingAndWallBlockItem;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.block.AbstractChestBlock;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.BellBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.ButtonBlock;
+import net.minecraft.world.level.block.CakeBlock;
+import net.minecraft.world.level.block.CandleBlock;
+import net.minecraft.world.level.block.ComparatorBlock;
+import net.minecraft.world.level.block.DaylightDetectorBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.DragonEggBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.JukeboxBlock;
+import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.NoteBlock;
+import net.minecraft.world.level.block.RepeaterBlock;
+import net.minecraft.world.level.block.RespawnAnchorBlock;
+import net.minecraft.world.level.block.SignBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.client.event.RenderBlockScreenEffectEvent;
 import net.minecraftforge.client.event.ViewportEvent;
@@ -68,6 +98,12 @@ public class STapHandler {
     private static final KeyMapping LOCK_KEY =
             new KeyMapping("key.stap.lock", InputConstants.KEY_X, CATEGORY);
 
+    private static final KeyMapping PLACE_KEY =
+            new KeyMapping("key.stap.place", InputConstants.KEY_V, CATEGORY);
+
+    // Ставить блоки на двери, люки, сундуки и т.д. без шифта (V — вкл/выкл)
+    private static boolean placeWithoutShift = true;
+
     private static int ticksLeft = 0;
 
     private static Entity comboTarget = null;
@@ -84,6 +120,7 @@ public class STapHandler {
     public static void onRegisterKeys(RegisterKeyMappingsEvent event) {
         event.register(PEARL_KEY);
         event.register(LOCK_KEY);
+        event.register(PLACE_KEY);
     }
 
     // ================= удар =================
@@ -199,6 +236,19 @@ public class STapHandler {
             );
         }
 
+        while (PLACE_KEY.consumeClick()) {
+            placeWithoutShift = !placeWithoutShift;
+
+            mc.player.displayClientMessage(
+                    Component.literal(
+                            placeWithoutShift
+                                    ? "Установка без шифта включена"
+                                    : "Установка без шифта выключена"
+                    ),
+                    true
+            );
+        }
+
         while (PEARL_KEY.consumeClick()) {
             throwPearlAtNearestPlayer(mc);
         }
@@ -258,6 +308,115 @@ public class STapHandler {
     public static boolean onScreenEffect(RenderBlockScreenEffectEvent event) {
         return HIDE_FIRE_OVERLAY
                 && event.getOverlayType() == RenderBlockScreenEffectEvent.OverlayType.FIRE;
+    }
+
+    // ================= установка блоков без шифта =================
+
+    // true = отменить обычный клик (блок уже поставлен здесь)
+    @SubscribeEvent
+    public static boolean onUseKey(InputEvent.InteractionKeyMappingTriggered event) {
+        if (!placeWithoutShift || !event.isUseItem()) {
+            return false;
+        }
+
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+
+        // Верхом не трогаем: "шифт" ссадил бы игрока
+        if (player == null || mc.level == null || mc.gameMode == null
+                || player.isSpectator() || player.isPassenger()
+                || player.isShiftKeyDown()
+                || !(mc.hitResult instanceof BlockHitResult hit)
+                || hit.getType() != BlockHitResult.Type.BLOCK) {
+            return false;
+        }
+
+        InteractionHand hand = event.getHand();
+        ItemStack stack = player.getItemInHand(hand);
+
+        if (!(stack.getItem() instanceof BlockItem blockItem)
+                || !stack.isItemEnabled(mc.level.enabledFeatures())
+                || !isActivatable(mc, hit.getBlockPos(), blockItem.getBlock())
+                || !canPlace(mc, player, hand, stack, blockItem, hit)) {
+            return false;
+        }
+
+        // Шифт "нажат" только на время этого клика
+        Input original = player.input.keyPresses;
+        Input sneaking = new Input(
+                original.forward(), original.backward(),
+                original.left(), original.right(),
+                original.jump(), true, original.sprint()
+        );
+
+        InteractionResult result;
+
+        player.input.keyPresses = sneaking;
+        player.connection.send(new ServerboundPlayerInputPacket(sneaking));
+
+        try {
+            result = mc.gameMode.useItemOn(player, hand, hit);
+        } finally {
+            player.input.keyPresses = original;
+            player.connection.send(new ServerboundPlayerInputPacket(original));
+        }
+
+        event.setSwingHand(result instanceof InteractionResult.Success success
+                && success.swingSource() == InteractionResult.SwingSource.CLIENT);
+
+        return true;
+    }
+
+    // Блоки, которые срабатывают от правого клика
+    private static boolean isActivatable(Minecraft mc, BlockPos pos, Block placed) {
+        BlockState state = mc.level.getBlockState(pos);
+        Block block = state.getBlock();
+
+        // Свеча на торт и зарядка якоря светокамнем работают как обычно
+        if (block instanceof CakeBlock) {
+            return !(placed instanceof CandleBlock);
+        }
+
+        if (block instanceof RespawnAnchorBlock) {
+            return placed.asItem() != Items.GLOWSTONE;
+        }
+
+        return block instanceof DoorBlock
+                || block instanceof TrapDoorBlock
+                || block instanceof FenceGateBlock
+                || block instanceof ButtonBlock
+                || block instanceof LeverBlock
+                || block instanceof AbstractChestBlock<?>
+                || block instanceof BedBlock
+                || block instanceof NoteBlock
+                || block instanceof JukeboxBlock
+                || block instanceof RepeaterBlock
+                || block instanceof ComparatorBlock
+                || block instanceof DaylightDetectorBlock
+                || block instanceof BellBlock
+                || block instanceof SignBlock
+                || block instanceof DragonEggBlock
+                // верстак, печь, бочка, воронка, наковальня и всё остальное с меню
+                || state.getMenuProvider(mc.level, pos) != null;
+    }
+
+    // Если предмет сюда не поставить (например, морковь на дверь) — обычный клик
+    private static boolean canPlace(Minecraft mc, LocalPlayer player, InteractionHand hand,
+                                    ItemStack stack, BlockItem item, BlockHitResult hit) {
+        BlockPlaceContext context = new BlockPlaceContext(player, hand, stack, hit);
+
+        if (!context.canPlace()) {
+            return false;
+        }
+
+        // Факелы, головы и т.п.: настенный вариант игра проверит сама
+        if (item instanceof StandingAndWallBlockItem) {
+            return true;
+        }
+
+        BlockState state = item.getBlock().getStateForPlacement(context);
+
+        return state != null && state.canSurvive(mc.level, context.getClickedPos());
     }
 
     // ================= перл =================
